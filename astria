@@ -35,7 +35,7 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
-VERSION = "1.37.0"
+VERSION = "1.38.0"
 
 
 def _platform_token():
@@ -391,6 +391,8 @@ API_OPERATIONS.update({
         "no_workspace": True},
     "reply_agent_run": {"method": "POST", "path": "/api/agent_runs/{id}/reply", "target": "json_body",
         "fields": [["tool_call_id", "tool_call_id", "value"], ["answers", "answers", "json"]], "result": {}, "no_workspace": True},
+    "nudge_agent_run": {"method": "POST", "path": "/api/agent_runs/{id}/nudge", "target": "json_body",
+        "fields": [["message", "message", "value"]], "result": {}, "no_workspace": True},
     "cancel_agent_run": {"method": "POST", "path": "/api/agent_runs/{id}/cancel", "target": "form", "fields": [], "result": {},
         "no_workspace": True},
 })
@@ -2024,6 +2026,10 @@ def cmd_agent_reply(args, cfg):
     emit(execute_api_operation("reply_agent_run", args, cfg))
 
 
+def cmd_agent_nudge(args, cfg):
+    emit(execute_api_operation("nudge_agent_run", args, cfg))
+
+
 def cmd_agent_cancel(args, cfg):
     emit(execute_api_operation("cancel_agent_run", args, cfg))
 
@@ -2966,7 +2972,7 @@ def build_parser(models_record=None):
     p.add_argument("--title", help="title for the imported Astria chat")
     p.add_argument("--open", action="store_true", help="open the Astria deep link after upload")
     p.set_defaults(func=cmd_agent_handoff)
-    # headless agent runs (A2A tasks): start, poll, answer, cancel
+    # headless agent runs (A2A tasks): start, poll, answer, nudge, cancel
     p = agent.add_parser("start", parents=[ws_parent], help="run the Astria agent headlessly, e.g. a /music-video skill")
     p.add_argument("message", help="the request for the agent; start with /skill-name to run a skill and include every HTTPS media URL it needs")
     p.set_defaults(func=cmd_agent_start)
@@ -2980,6 +2986,10 @@ def build_parser(models_record=None):
                    help='JSON object mapping each question text to the chosen option label, an array of labels for multi-select, '
                         'or the user\'s own words, e.g. {"Which location?": "Beach"}')
     p.set_defaults(func=cmd_agent_reply)
+    p = agent.add_parser("nudge", help="redirect an agent run with an instruction it adopts without asking")
+    p.add_argument("id", help="task id of the agent run")
+    p.add_argument("message", help="the instruction: what to change or do next, in full, since the agent follows it as given")
+    p.set_defaults(func=cmd_agent_nudge)
     p = agent.add_parser("cancel", help="stop a working agent run")
     p.add_argument("id", help="task id of the agent run")
     p.set_defaults(func=cmd_agent_cancel)
@@ -3098,6 +3108,7 @@ OPERATION_POLICIES = {
     "start_agent_run": (("agent", "start"), False, set()),
     "get_agent_run": (("agent", "get"), True, set()),
     "reply_agent_run": (("agent", "reply"), False, set()),
+    "nudge_agent_run": (("agent", "nudge"), False, set()),
     "cancel_agent_run": (("agent", "cancel"), False, set()),
 }
 CLI_ONLY_COMMANDS = {
@@ -3171,6 +3182,7 @@ OPERATION_DESCRIPTIONS = {
     'start_agent_run': 'Delegate work to an Astria agent only when the user explicitly requests delegation or a required step cannot run in the current host. Execute workflows directly with available Astria tools and local capabilities; a named skill or multi-step request alone does not require an agent run. Assess available tools rather than desktop, web, or embedded client labels. Delegate only the necessary stage when practical: for muxing, pass existing video and audio URLs instead of regenerating them. Pass the workspace ID and a scoped message, starting with /skill-name when applicable, with every required HTTPS media URL (upload local files with create_upload first). The run may generate paid media within the request; requires an idempotency_key. Returns a task id; poll get_agent_run until completed, input_required, failed or canceled. Use generate_images, generate_video or generate_music for direct generations. An Astria agent run must never start another run.',
     'get_agent_run': 'Use this to follow a run started with start_agent_run; poll every 15-30 seconds while status.state is submitted or working. Returns the task: status.state (submitted, working, input_required, completed, failed or canceled), status.message with the agent\'s latest words, pending questions, artifacts and an Astria url. On input_required, put the questions to the user and answer them with reply_agent_run. Artifacts are the results: a file part has a downloadable uri (such as the final MP4) and a data part has a prompt_id for get_prompt. Does not start or charge anything.',
     'reply_agent_run': 'Use this when get_agent_run reports input_required. Pass the run id, the question\'s tool_call_id and answers mapping each question text to the chosen option label (an array of labels for multi-select, or the user\'s own words). The run resumes and may generate paid media within its original request; requires an idempotency_key. Then poll get_agent_run; the task can still show the answered question for a few seconds.',
+    'nudge_agent_run': 'Use this to redirect a run started with start_agent_run when the user changes the request, or when you supervise the run and it is drifting from what they asked. Pass the run id and a complete instruction: the agent adopts it as its direction at its next step without arguing or asking to confirm, and where it differs from the original request the instruction wins, so send only what the user wants. A run that already finished continues with the instruction as a new turn. The run may generate paid media to carry it out; requires an idempotency_key. Only the user who started the run can nudge it. To answer a pending question use reply_agent_run. Then poll get_agent_run.',
     'cancel_agent_run': 'Use this only when the user asks to stop a run started with start_agent_run. Interrupts the working agent; generations it already submitted still finish and are billed. Only the user who started the run can cancel it. Requires an idempotency_key. Returns the task; get_agent_run reports canceled once the run stops.',
 }
 

@@ -84,6 +84,7 @@ such as `astria help variate`. Version output is available through
 astria agent start "/music-video a runway film in Lisbon" -w 42   # returns the task id
 astria agent get 9001                                              # state, stages, questions, artifacts
 astria agent reply 9001 --tool-call-id call-1 --answers '{"Which location?": "Beach"}'
+astria agent nudge 9001 "Shoot it at the beach instead"            # redirect the run; the agent adopts it without asking
 astria agent cancel 9001
 astria prompts attach 555 final.mp4 -w 42                          # add a local image or MP4 to a prompt's results
 astria images replace 555 final.mp4 -w 42                         # replace the sole video and preserve its history
