@@ -35,7 +35,7 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
-VERSION = "1.36.0"
+VERSION = "1.37.0"
 
 
 def _platform_token():
@@ -341,6 +341,10 @@ API_OPERATIONS.update({
             ["video_upscale_target_resolution", "video_upscale_target_resolution", "truthy"],
             ["video_fps_model", "video_fps_model", "truthy"]],
         "result": {}, "requires_any": ["video_upscale_model", "video_fps_model"]},
+    "save_media_as_prompt": {"method": "POST", "path": "/prompts", "target": "json_body", "root": "prompt",
+        "fields": [["text", "text", "value"], ["tune_id", "model_id", "value"], ["images", "blob_signed_ids", "json"],
+            ["orig_prompt_id", "source_prompt_id", "value"]],
+        "model": {"argument": "model", "output": "model_id"}, "result": {}},
     "attach_prompt_media": {"method": "POST", "path": "/prompts/{id}/images", "target": "json_body",
         "fields": [["blob_signed_id", "blob_signed_id", "value"]], "result": {}},
     "replace_prompt_media": {"method": "POST", "path": "/prompts/{id}/images", "target": "json_body",
@@ -1412,6 +1416,14 @@ def cmd_prompts_attach(args, cfg):
     if args.file:
         args.blob_signed_id = direct_upload_records(cfg, [args.file])[0]["signed_id"]
     emit(execute_api_operation("replace_prompt_media" if args.replace else "attach_prompt_media", args, cfg))
+
+def cmd_prompts_save(args, cfg):
+    # Finished media made outside Astria becomes a prompt of its own: nothing is generated or charged.
+    if bool(args.files) == bool(args.blob_signed_ids):
+        die("provide local files or --blob-signed-id, not both")
+    if args.files:
+        args.blob_signed_ids = [record["signed_id"] for record in direct_upload_records(cfg, args.files)]
+    emit(execute_api_operation("save_media_as_prompt", args, cfg))
 
 def cmd_prompts_wait(args, cfg):
     ids = collect_prompt_ids(args)
@@ -2627,6 +2639,13 @@ def build_parser(models_record=None):
     p.add_argument("file", nargs="?", help="PNG, JPEG, WebP or AVIF image, or MP4 video")
     p.add_argument("--blob-signed-id", help="signed upload ID from create_upload; upload the bytes before attaching")
     p.set_defaults(func=cmd_prompts_attach, replace=False, replace_blob_id=None)
+    p = prompts.add_parser("save", parents=[ws_parent], help="save finished images or MP4s made outside Astria (e.g. an edited film) as a new prompt; generates nothing and is free")
+    p.add_argument("files", nargs="*", help="PNG, JPEG, WebP or AVIF images, or MP4 videos")
+    p.add_argument("--blob-signed-id", dest="blob_signed_ids", action="append", help="signed upload ID from create_upload; upload the bytes before saving (repeatable)")
+    p.add_argument("--text", required=True, help="caption shown on the prompt card: what this media is")
+    p.add_argument("--model", default=None, help="model the card is filed under: pass the tune_id of the prompt the media was made from; defaults to the catalog image model")
+    p.add_argument("--source-prompt-id", help="prompt this media was made from; with several sources, the first")
+    p.set_defaults(func=cmd_prompts_save)
     images = sub.add_parser("images", help="manage prompt result images and videos").add_subparsers(dest="images_cmd", required=True)
     p = images.add_parser("replace", parents=[ws_parent], help="replace the sole result of the same media type and retain its original in debug history")
     p.add_argument("id", help="prompt ID")
@@ -3063,6 +3082,7 @@ OPERATION_POLICIES = {
     "update_prompt": (("prompts", "update"), False, set()),
     "archive_prompt": (("prompts", "archive"), False, set()),
     "enhance_video": (("prompts", "enhance"), False, set()),
+    "save_media_as_prompt": (("prompts", "save"), False, {"files"}),
     "attach_prompt_media": (("prompts", "attach"), False, {"file"}),
     "replace_prompt_media": (("images", "replace"), False, {"file"}),
     "list_templates": (("packs", "list"), True, set()),
@@ -3120,6 +3140,7 @@ OPERATION_DESCRIPTIONS = {
     'inspect_video': 'Start a paid video inspection to describe a video as timestamped text-to-video prompt text. Supply exactly one of file_url (public HTTPS) or blob_signed_id from a completed create_upload video upload. Optional tune_id reference IDs remove those subjects appearances from the description. Requires an idempotency_key; reuse the same key and arguments for a retry. Returns an inspection id and pending status immediately. Poll get_video_inspection every 2-5 seconds until completed or failed; do not resubmit to check progress.',
     'get_video_inspection': 'Poll a video inspection started with inspect_video. Pass its inspection id. Returns status pending, processing, completed or failed; completed includes description and available model/provider/usage metadata, failed includes error. Poll every 2-5 seconds while pending or processing and stop on completed or failed. Inspections expire one hour after their last update and are visible only to the user who started them. An unknown or expired inspection returns an error. Does not start an inspection or charge credits.',
     'enhance_video': 'Use this when the user asks to upscale a finished Astria video or increase its frame rate. Pass the prompt id of a completed video and either video_upscale_model or video_fps_model, not both; for both, call again with the first result id once it completes. Creates a new paid prompt and leaves the original unchanged. Each enhancement applies once per video. Use a unique idempotency_key per action and reuse it only for an identical retry. Returns the submitted prompt with id and cost_mc; check get_prompt for the final video or errors without resubmitting.',
+    'save_media_as_prompt': 'Use this to save finished media you made outside Astria generation, such as a film concatenated, subtitled or muxed from several prompts, as a new prompt card of its own. First prepare uploads with create_upload and successfully upload the bytes (sandbox outputs are already uploaded), then pass their blob_signed_ids with a text caption. Pass model as the tune_id of the prompt the media was made from and source_prompt_id as that prompt. Supports PNG, JPEG, WebP, AVIF and MP4. Does not generate anything and is free. For a new variant of one existing prompt use attach_prompt_media instead. Requires an idempotency_key; reuse it only for an identical retry. Returns the saved prompt with its id.',
     'attach_prompt_media': 'Append an uploaded image or MP4 to an existing prompt, for example a finished muxed film. First prepare an upload with create_upload and successfully upload its bytes, then pass its blob_signed_id and the prompt id. Supports PNG, JPEG, WebP, AVIF and MP4. Preserves existing results; does not generate or replace media. Requires an idempotency_key. Returns the saved asset and updated prompt; use get_prompt to view all results.',
     'replace_prompt_media': 'Replace a saved image or MP4 result only when requested. First successfully upload the replacement with create_upload, then pass its blob_signed_id and the prompt id. Omit replace_blob_id only when the prompt has exactly one result of the replacement media type; otherwise select its blob_id from get_prompt. Retains the original in debug history and preserves other results. Does not generate media. Requires an idempotency_key; reuse the same key and arguments for a retry. Returns the saved asset and updated prompt; use get_prompt with expand=["debug_images"] to inspect history.',
     'create_workspace': 'Create a separate brand/team workspace when requested. Supply its title and optional canonical website URL. Returns the workspace ID; use it on subsequent references, templates and generations. Does not invite members or generate images.',
@@ -3228,6 +3249,8 @@ def operation_catalog():
             required.append("image_url")
         if name in ("attach_prompt_media", "replace_prompt_media"):
             required.append("blob_signed_id")
+        if name == "save_media_as_prompt":
+            required.append("blob_signed_ids")
         if name == "start_agent_run":
             required.append("workspace")
         if not readonly:
