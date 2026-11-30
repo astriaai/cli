@@ -216,7 +216,8 @@ class DirectUploadTest(unittest.TestCase):
             upload = Mock(return_value=["signed-first", "signed-second"])
             request = Mock(return_value={"id": 7})
             args = SimpleNamespace(
-                slug="lookbook", tune_id=None, tune_replacements=None, title="Look", name="dress",
+                slug="lookbook", tune_id=None, tune_replacements=None, tunes_to_remove=None, tunes_to_add=None,
+                title="Look", name="dress",
                 image=[str(first), str(second)], image_url=None, brief=None,
                 prompt_ids=None, num_images=None, aspect_ratio=None, resolution=None,
                 inpaint_faces=None, attr=None, prompt_attributes=None, workspace=None,
@@ -232,6 +233,23 @@ class DirectUploadTest(unittest.TestCase):
         upload.assert_called_once_with({}, [str(first), str(second)])
         images = [value for key, value in request.call_args.kwargs["form"] if key == "tune[images][]"]
         self.assertEqual(images, ["signed-first", "signed-second"])
+
+    def test_pack_run_removes_and_adds_template_references(self):
+        request = Mock(return_value={"id": 7})
+        args = SimpleNamespace(
+            slug="lookbook", tune_id=None, tune_replacements=None, tunes_to_remove="11,12", tunes_to_add="13",
+            title=None, name=None, image=None, image_url=None, brief=None,
+            prompt_ids=None, num_images=None, aspect_ratio=None, resolution=None,
+            inpaint_faces=None, attr=None, prompt_attributes=None, workspace=None,
+        )
+
+        with patch.dict(CLI["cmd_packs_run"].__globals__, {"request": request}):
+            with redirect_stdout(io.StringIO()):
+                CLI["cmd_packs_run"](args, {})
+
+        form = request.call_args.kwargs["form"]
+        self.assertEqual([value for key, value in form if key == "tune[tunes_to_remove][]"], [11, 12])
+        self.assertEqual([value for key, value in form if key == "tune[tunes_to_add][]"], [13])
 
     def test_raw_api_direct_uploads_file_forms_and_preserves_field_order(self):
         with tempfile.TemporaryDirectory() as directory:

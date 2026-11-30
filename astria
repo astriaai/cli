@@ -35,7 +35,7 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import quote, urlencode, urlparse
 
-VERSION = "1.38.0"
+VERSION = "1.39.0"
 
 
 def _platform_token():
@@ -399,6 +399,9 @@ API_OPERATIONS.update({
 })
 API_OPERATIONS["run_template"]["fields"].append(["tune[tune_replacements]", "tune_replacements", "replacements"])
 API_OPERATIONS["run_template"]["requires_any"].append("tune_replacements")
+for reference_change in ("tunes_to_remove", "tunes_to_add"):
+    API_OPERATIONS["run_template"]["fields"].append([f"tune[{reference_change}][]", reference_change, "ids"])
+    API_OPERATIONS["run_template"]["requires_any"].append(reference_change)
 API_OPERATIONS["run_template"]["fields"].append(["tune[prompt_attributes]", "prompt_attributes", "attributes"])
 API_OPERATIONS["generate_video"]["fields"].append(["prompt[order_id]", "order_id", "truthy"])
 for generation_operation in ("generate_images", "generate_video", "generate_music"):
@@ -1853,7 +1856,8 @@ def _id_list(value):
 
 
 def cmd_packs_run(args, cfg):
-    if not any((args.tune_id, args.title, args.name, args.image, args.image_url, args.tune_replacements)):
+    if not any((args.tune_id, args.title, args.name, args.image, args.image_url, args.tune_replacements,
+                args.tunes_to_remove, args.tunes_to_add)):
         die("nothing to run — pass --tune-id (existing tunes) or a training set (--title/--name/--image)")
     values = vars(args).copy()
     values["image"] = direct_uploads(cfg, args.image or [])
@@ -2922,6 +2926,8 @@ def build_parser(models_record=None):
     p.add_argument("--tune-id", action="append", metavar="ID",
                    help="existing tune to run the pack against (repeatable; multi packs need >=1)")
     p.add_argument("--tune-replacements", type=structured_argument("tune_replacements"), help="JSON object mapping original reference IDs to arrays of replacement IDs; other template references remain fixed")
+    p.add_argument("--tunes-to-remove", help="template reference IDs to leave out of the run, comma-separated")
+    p.add_argument("--tunes-to-add", help="extra reference IDs added to every generated image, comma-separated")
     p.add_argument("--prompt-ids", help="subset of the pack's template prompt ids, comma-separated")
     p.add_argument("--brief", help="art-direction brief applied to the generated prompts")
     p.add_argument("--title", help="[train] tune title, e.g. the subject's name")
@@ -3165,7 +3171,7 @@ OPERATION_DESCRIPTIONS = {
     'update_prompt': 'Assign an existing prompt to a template, clear template membership, or move it to an authorized workspace. Pass pack_id or base_pack_id as the string null to clear that assignment. Does not generate, delete or retry an image.',
     'archive_prompt': 'Archive an image, video or music prompt only when the user asks to archive, hide or clean up that result. Pass its id. Archiving hides the prompt from galleries and list_prompts without deleting its media or refunding credits; list_prompts archived=true finds archived prompts. Set unarchive=true to restore one. Requires an idempotency_key.',
     'archive_reference': 'Archive a saved reference only when the user asks to archive, hide or clean up that person, product or garment. Pass its id. Archiving hides the reference from list_references without deleting it or its training images; list_references archived=true finds archived references; templates and prompts that use it keep working. Set unarchive=true to restore one. Requires an idempotency_key. Returns id and archived.',
-    'detect_reference_regions': 'Detect the Lynx regions on one image of a saved product reference: small text, placed or all-over prints, logos and plaques or emblems that a generator tends to garble, which the Lynx pass repairs from the reference. Use when the user asks to detect, re-detect or refresh those regions. Pass the reference id and the image blob_id from orig_image_blob_ids of get_reference. Replaces the image\'s auto-detected regions but refuses while it has regions a person drew. Detection runs in the background, usually 15-40 seconds: returns blob_id and detecting=true, then follow with get_reference, whose lynx and lynx_autotag_status arrays are parallel to orig_image_blob_ids; a status of done or failed means it finished. Does not generate images. Requires an idempotency_key.',
+    'detect_reference_regions': "Detect the Lynx regions on one image of a saved product reference: small text, placed or all-over prints, logos and plaques or emblems that a generator tends to garble, which the Lynx pass repairs from the reference. Use when the user asks to detect, re-detect or refresh those regions. Pass the reference id and the image blob_id from orig_image_blob_ids of get_reference. Clears the image's existing auto-detected regions before queuing a new detection. If detection fails, the previous auto-detected regions are lost. Refuses if the image contains manually drawn regions. Detection runs in the background, usually 15-40 seconds: returns blob_id and detecting=true, then follow with get_reference, whose lynx and lynx_autotag_status arrays are parallel to orig_image_blob_ids; a status of done or failed means it finished. Does not generate images. Requires an idempotency_key.",
     'list_models': 'Use this when choosing an Astria image, video or music model or checking supported media inputs, image resolutions, aspect ratios, lyrics limits, speech voices, song prices, and defaults. Pass type (image, video or music) to get only that catalog. Returns the live model catalog and model names/tune IDs; does not generate media or spend credits. A model\'s description, when present, is usage guidance: if unsure which model to use, review the descriptions and pick the model whose description names the task. For video generation, otherwise submit null model and resolution fields unless the user explicitly selected them; let Astria resolve defaults. For images and music, otherwise use the explicit user selection or catalog default.',
     'list_workspaces': 'Use this when finding an Astria workspace for a team or brand photoshoot. Returns authorized workspace IDs with their brand website, favicon and logo URLs, for duplicate detection. Use the selected ID consistently for references, templates, and generations. Does not create a workspace or generate media.',
     'list_references': 'Use this when finding a saved person, model, garment, product, or SKU for consistent photos, virtual try-on, headshots, or video. Search title/product name/SKU; gallery=true finds public model references. Returns reusable reference IDs and subject classes. Does not create references or generate media; inspect a selected match with get_reference.',
@@ -3179,7 +3185,7 @@ OPERATION_DESCRIPTIONS = {
     'list_templates': 'Use this when finding an existing reusable Astria photoshoot/template (also called a pack) for product images, lookbooks, or headshots. Returns accessible template names/slugs and thumbnails, most recently used first; inspect a selected template with get_template before run_template. Browsing does not run a photoshoot or spend credits.',
     'get_template': 'Use this when resolving a selected Astria photoshoot template by slug or ID before running it or inspecting its prompts, reference slots, and baseline pricing. Does not generate images or modify the template. Preserve the returned reference-slot order when calling run_template.',
     'get_template_text': 'Use this when reading what a template\'s prompts say, to learn from or rebuild them: each prompt\'s verbatim text, aspect ratio, model, references and example images, as plain text with one section per product class. A reply holds at most 50 prompts and counts the sections; read further with offset only when the user asks for more. Does not generate images or modify the template. Use get_template for its reference slots before run_template.',
-    'run_template': 'Use this when the user asks to run a saved Astria photoshoot/template on their person or product, repeat an existing lookbook with a new SKU, or generate portraits from a selected pack. Resolve the template and reference slots first with get_template; pass tune_id entries in slot order, supported photo inputs, or tune_replacements mapping original IDs to replacement ID arrays to swap selected products while retaining other references. Do not substitute one generic image for a requested template run, and do not run a template for browsing or pricing advice. Creates paid Astria content within the requested scope; requires an idempotency_key. prompt_attributes supplies additional per-prompt overrides as a JSON object of string values and takes precedence over matching named parameters. Returns the submitted order/prompt IDs; use list_prompts to find prompt IDs and get_prompt to check outputs without rerunning.',
+    'run_template': 'Use this when the user asks to run a saved Astria photoshoot/template on their person or product, repeat an existing lookbook with a new SKU, or generate portraits from a selected pack. Resolve the template and reference slots first with get_template; pass tune_id entries in slot order, supported photo inputs, or tune_replacements mapping original IDs to replacement ID arrays to swap selected products while retaining other references; tunes_to_remove leaves template references out and tunes_to_add adds extra ones to every image. Do not substitute one generic image for a requested template run, and do not run a template for browsing or pricing advice. Creates paid Astria content within the requested scope; requires an idempotency_key. prompt_attributes supplies additional per-prompt overrides as a JSON object of string values and takes precedence over matching named parameters. Returns the submitted order/prompt IDs; use list_prompts to find prompt IDs and get_prompt to check outputs without rerunning.',
     'start_agent_run': 'Delegate work to an Astria agent only when the user explicitly requests delegation or a required step cannot run in the current host. Execute workflows directly with available Astria tools and local capabilities; a named skill or multi-step request alone does not require an agent run. Assess available tools rather than desktop, web, or embedded client labels. Delegate only the necessary stage when practical: for muxing, pass existing video and audio URLs instead of regenerating them. Pass the workspace ID and a scoped message, starting with /skill-name when applicable, with every required HTTPS media URL (upload local files with create_upload first). The run may generate paid media within the request; requires an idempotency_key. Returns a task id; poll get_agent_run until completed, input_required, failed or canceled. Use generate_images, generate_video or generate_music for direct generations. An Astria agent run must never start another run.',
     'get_agent_run': 'Use this to follow a run started with start_agent_run; poll every 15-30 seconds while status.state is submitted or working. Returns the task: status.state (submitted, working, input_required, completed, failed or canceled), status.message with the agent\'s latest words, pending questions, artifacts and an Astria url. On input_required, put the questions to the user and answer them with reply_agent_run. Artifacts are the results: a file part has a downloadable uri (such as the final MP4) and a data part has a prompt_id for get_prompt. Does not start or charge anything.',
     'reply_agent_run': 'Use this when get_agent_run reports input_required. Pass the run id, the question\'s tool_call_id and answers mapping each question text to the chosen option label (an array of labels for multi-select, or the user\'s own words). The run resumes and may generate paid media within its original request; requires an idempotency_key. Then poll get_agent_run; the task can still show the answered question for a few seconds.',
@@ -3218,6 +3224,7 @@ def operation_parser(path):
 # cancelling stops an agent's work in progress.
 DESTRUCTIVE_OPERATIONS = {
     "update_reference", "update_prompt", "update_template", "update_workspace", "cancel_agent_run", "replace_prompt_media",
+    "detect_reference_regions",
 }
 
 

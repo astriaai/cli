@@ -15,8 +15,9 @@ class DetectRegionsTest(unittest.TestCase):
         self.assertEqual(schema["required"], ["id", "blob_id", "idempotency_key"])
         self.assertEqual(set(schema["properties"]), {"workspace", "id", "blob_id", "idempotency_key"})
 
-    def test_detection_is_a_non_destructive_write(self):
-        self.assertEqual(self.tool()["annotations"], {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True})
+    def test_detection_is_a_destructive_write(self):
+        # It clears the image's auto-detected regions before queuing the new detection.
+        self.assertEqual(self.tool()["annotations"], {"readOnlyHint": False, "destructiveHint": True, "openWorldHint": True})
 
     def test_posts_to_the_image_detect_route(self):
         definition = CLI["API_OPERATIONS"]["detect_reference_regions"]
