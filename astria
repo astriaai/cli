@@ -113,6 +113,7 @@ PROMPT_FILTERS = {
     "review": {"mode": "truthy", "choices": ["pending", "ready", "comments", "synced"],
                "help": "filter by image review status; comments includes resolved comments"},
     "liked": {"mode": "flag", "help": "only prompts that have likes"},
+    "liked_by": {"mode": "truthy", "help": "only prompts liked by this user id, within the authorized scope"},
     "today": {"mode": "flag", "help": "only prompts created today"},
     "archived": {"mode": "flag", "help": "only archived prompts; omitted selects unarchived prompts"},
     "is_multiperson": {"mode": "boolean", "help": "filter by multiperson status"},
@@ -120,6 +121,8 @@ PROMPT_FILTERS = {
     "media_type": {"mode": "truthy", "choices": ["image", "video", "music"],
                    "help": "filter by media type; image excludes music; takes precedence over is_video"},
     "video_model": {"mode": "truthy", "help": "filter videos by model family (e.g. seedance25), matching all of its variants"},
+    "resolution": {"mode": "truthy", "choices": ["1K", "2K", "4K", "480p", "720p", "1080p"],
+                   "help": "filter by output resolution: 1K/2K/4K images or 480p/720p/1080p videos"},
     "creation_source": {"mode": "truthy", "choices": ["web", "mcp", "cli", "photoshop", "api"],
                         "help": "filter by creation source"},
     "is_api": {"mode": "boolean", "help": "legacy filter: web versus all API-authenticated sources"},
@@ -139,7 +142,7 @@ API_OPERATIONS = {'list_models': {'method': 'GET',
                  'path': '/cli/models',
                  'fields': [],
                  'target': 'query',
-                 'result': {'object': {'default': ['default', 'gemini'],
+                 'result': {'object': {'default': ['default', None],
                                        'model_selection_guidance': ['model_selection_guidance', None],
                                        'default_video_model': ['default_video_model', None],
                                        'default_video_model_family': ['default_video_model_family', None],
@@ -197,7 +200,8 @@ API_OPERATIONS = {'list_models': {'method': 'GET',
                       'per_image': {'argument': 'image_caption', 'images': ['image_url', 'image']},
                       'characteristics': {'short_description': 'description', 'text': 'text'}},
  'generate_images': {'method': 'POST',
-                     'path': '/tunes/{model_id}/prompts',
+                     'path': '/prompts',
+                     'path_choice': ['model_id', '/tunes/{model_id}/prompts'],
                      'fields': [['prompt[text]', 'text', 'value'],
                                 ['prompt[num_images]', 'num_images', 'value'],
                                 ['prompt[seed]', 'seed', 'truthy'],
@@ -222,7 +226,8 @@ API_OPERATIONS = {'list_models': {'method': 'GET',
                                      'edit': 1,
                                      'generate': 2}},
  'generate_video': {'method': 'POST',
-                    'path': '/tunes/{model_id}/prompts',
+                    'path': '/prompts',
+                    'path_choice': ['model_id', '/tunes/{model_id}/prompts'],
                     'fields': [['prompt[text]', 'text', 'value'],
                                ['prompt[num_images]', 'num_images', 'value'],
                                ['prompt[seed]', 'seed', 'truthy'],
@@ -743,7 +748,7 @@ def fetch_models(cfg):
         "base_url": base_url(cfg),
         "fetched_at": int(time.time()),
         "ttl": payload.get("cache_ttl") or MODELS_TTL_DEFAULT,
-        "default": payload.get("default", "gemini"),
+        "default": payload.get("default"),
         "model_selection_guidance": payload.get("model_selection_guidance"),
         "default_video_model": payload.get("default_video_model"),
         "default_video_model_family": payload.get("default_video_model_family"),
@@ -918,7 +923,7 @@ def model_catalog(cfg):
     if record and record.get("models"):
         return record
     return {
-        "default": "gemini",
+        "default": None,
         "models": {name: {"tune_id": tid} for name, tid in MODEL_TUNES.items()},
         "builtin": True,
     }
@@ -1325,7 +1330,7 @@ def cmd_config(args, cfg):
             "profile": ACTIVE_PROFILE,
             "base_url": base_url(cfg),
             "workspace_id": resolve_workspace(cfg, None),
-            "default_model": cfg.get("default_model", "gemini"),
+            "default_model": cfg.get("default_model"),
             "default_num_images": cfg.get("default_num_images"),
             "config_path": str(CONFIG_PATH),
             "authenticated": bool(os.environ.get("ASTRIA_API_KEY") or os.environ.get("ASTRIA_AUTH_TOKEN") or cfg.get("api_key")),
@@ -1524,7 +1529,8 @@ def _generate(args, cfg, video):
     name = "generate_video" if video else "generate_images"
     definition = API_OPERATIONS[name]
     reference_specs = parse_reference_specs(getattr(args, "references", None))
-    tune_id = resolve_model(cfg, args.model)
+    model = args.model if args.model is not None else cfg.get("default_model")
+    tune_id = resolve_model(cfg, model) if model is not None or reference_specs else None
     image_references = args.image_references or [] if video else []
     if len({"url" if remote_url(value) else "file" for value in image_references}) > 1:
         die("--image-reference cannot mix URLs and local files in one request")
@@ -2641,7 +2647,7 @@ def build_parser(models_record=None):
     p.set_defaults(func=cmd_prompts_archive)
     p = prompts.add_parser("enhance", parents=[ws_parent], help="upscale a finished video or increase its frame rate, as a new paid prompt")
     p.add_argument("id", help="prompt ID of a finished video")
-    p.add_argument("--video-upscale-model", choices=["seedvr2"], help="upscaler; pass this or --video-fps-model, not both")
+    p.add_argument("--video-upscale-model", choices=["seedvr2", "kandinsky_video_sr_2"], help="upscaler; pass this or --video-fps-model, not both")
     p.add_argument("--video-upscale-target-resolution", choices=["720p", "1080p", "2k", "4k"], help="target for --video-upscale-model; defaults to 1080p")
     p.add_argument("--video-fps-model", choices=["video_fps_increaser"], help="frame interpolation; pass this or --video-upscale-model, not both")
     p.set_defaults(func=cmd_prompts_enhance)
@@ -3153,7 +3159,7 @@ def validate_operation_coverage():
 
 OPERATION_DESCRIPTIONS = {
     'classify_image': 'Identify the subject class and characteristics of an image before creating a replacement reference. Supply source as a public HTTPS image URL, uploading local files with create_upload first. Optional class_name entries restrict the allowed classes. Returns class_name and available caption/description metadata, or error. Use the class_name with create_reference. May invoke a paid provider; requires an idempotency_key for safe retries.',
-    'compose_video_edit': 'Prepare the Variate workflow when the user wants to edit an existing video while preserving its shots, timing and performance. Supply brief and/or saved replacement reference IDs in tune_id. For new reference images, first use classify_image if their class is unknown, then create_reference. Returns video_prompt, video_model, generate_audio and num_images for generate_video. Submit those returned fields with the source video HTTPS URL as the only item of video_references, and the same workspace; use get_prompt to follow the generation. No source-video inspection is needed. This tool only writes the edit prompt and does not generate a video. Requires an idempotency_key; reuse it for identical retries.',
+    'compose_video_edit': 'Prepare the Variate workflow when the user wants to edit an existing video while preserving its shots, timing and performance: footage the user supplied, or an Astria generation whose performance the user approved. To change anything else in an Astria generation, regenerate from its source prompt with the change written in instead. Supply brief and/or saved replacement reference IDs in tune_id. For new reference images, first use classify_image if their class is unknown, then create_reference. Returns video_prompt, video_model, generate_audio and num_images for generate_video. Submit those returned fields with the source video HTTPS URL as the only item of video_references, and the same workspace; use get_prompt to follow the generation. No source-video inspection is needed. This tool only writes the edit prompt and does not generate a video. Requires an idempotency_key; reuse it for identical retries.',
     'inspect_image': 'Describe an image as image-generation prompt text using Astria. Pass source as a public HTTPS image URL. For a local image, first complete its create_upload upload and use the returned URL. Optional name entries omit the appearance of those named reference subjects, such as dress or shoes. This is a paid inspection. Requires an idempotency_key; reuse the same key and arguments for an identical retry. Returns description synchronously, or error if inspection fails. Does not generate an image.',
     'inspect_video': 'Start a paid video inspection to describe a video as timestamped text-to-video prompt text. Supply exactly one of file_url (public HTTPS) or blob_signed_id from a completed create_upload video upload. Optional tune_id reference IDs remove those subjects appearances from the description. Requires an idempotency_key; reuse the same key and arguments for a retry. Returns an inspection id and pending status immediately. Poll get_video_inspection every 2-5 seconds until completed or failed; do not resubmit to check progress.',
     'get_video_inspection': 'Poll a video inspection started with inspect_video. Pass its inspection id. Returns status pending, processing, completed or failed; completed includes description and available model/provider/usage metadata, failed includes error. Poll every 2-5 seconds while pending or processing and stop on completed or failed. Inspections expire one hour after their last update and are visible only to the user who started them. An unknown or expired inspection returns an error. Does not start an inspection or charge credits.',
@@ -3323,7 +3329,7 @@ def operation_contract():
             "integer_arguments": [action.dest for action in actions if action.type is int]}
     return {"version": 1, "operations": operations, "cli_only_commands": {" ".join(path): reason for path, reason in CLI_ONLY_COMMANDS.items()}, "prompt_filters": PROMPT_FILTERS,
             "remote_media_arguments": sorted(REMOTE_MEDIA_ARGUMENTS),
-            "fallback_models": MODEL_TUNES, "fallback_default": "gemini"}
+            "fallback_models": MODEL_TUNES}
 
 
 def run_operation(name, arguments, transport):

@@ -13,7 +13,7 @@ class EnhanceVideoTest(unittest.TestCase):
     def test_schema_offers_the_upscale_and_fps_options(self):
         schema = self.tool()["inputSchema"]
 
-        self.assertEqual(schema["properties"]["video_upscale_model"]["enum"], ["seedvr2"])
+        self.assertEqual(schema["properties"]["video_upscale_model"]["enum"], ["seedvr2", "kandinsky_video_sr_2"])
         self.assertEqual(schema["properties"]["video_upscale_target_resolution"]["enum"], ["720p", "1080p", "2k", "4k"])
         self.assertEqual(schema["properties"]["video_fps_model"]["enum"], ["video_fps_increaser"])
         self.assertEqual(schema["required"], ["id", "idempotency_key"])
