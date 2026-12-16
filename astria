@@ -115,6 +115,8 @@ PROMPT_FILTERS = {
     "liked": {"mode": "flag", "help": "only prompts that have likes"},
     "liked_by": {"mode": "truthy", "help": "only prompts liked by this user id, within the authorized scope"},
     "today": {"mode": "flag", "help": "only prompts created today"},
+    "date_range": {"mode": "truthy", "choices": ["today", "yesterday", "last_7_days", "last_30_days", "this_month", "last_month"],
+                   "help": "filter prompts by creation date, taking precedence over --today"},
     "archived": {"mode": "flag", "help": "only archived prompts; omitted selects unarchived prompts"},
     "is_multiperson": {"mode": "boolean", "help": "filter by multiperson status"},
     "is_video": {"mode": "boolean", "help": "filter by video status"},
